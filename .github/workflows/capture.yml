@@ -17,151 +17,54 @@ jobs:
         with:
           ref: ${{ github.ref }}
 
-      - name: Capture public API responses
+      - name: Download site assets
         run: |
           set -euo pipefail
-          node <<'NODE'
-          const fs = require('fs');
-          const path = require('path');
-          const { execFileSync } = require('child_process');
-          const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
-          const base = 'https://dama-developments.com';
-          const root = '.capture/api/v1/projects/rawasin';
-          fs.mkdirSync(root + '/buildings', { recursive: true });
-          const get = (url, out) => {
-            fs.mkdirSync(path.dirname(out), { recursive: true });
-            execFileSync('curl', ['-fL', '-sS', '-H', 'Accept-Encoding: identity', '-H', 'Origin: https://dama-developments.com', '-A', UA, url, '-o', out], { stdio: 'pipe' });
-            console.log(out, fs.statSync(out).size, 'bytes');
-          };
-          get(`${base}/api/v1/projects/rawasin`, `${root}.json`);
-          get(`${base}/api/v1/projects/rawasin/masterplan`, `${root}/masterplan.json`);
-          get(`${base}/api/v1/projects/rawasin/buildings`, `${root}/buildings.json`);
-          const data = JSON.parse(fs.readFileSync(`${root}/buildings.json`, 'utf8'));
-          function findBuildings(v) {
-            if (Array.isArray(v)) {
-              const arr = v.filter(x => x && typeof x === 'object' && (x.code || x.buildingCode));
-              if (arr.length) return arr;
-              for (const x of v) { const r = findBuildings(x); if (r) return r; }
-            } else if (v && typeof v === 'object') {
-              for (const x of Object.values(v)) { const r = findBuildings(x); if (r) return r; }
-            }
-            return null;
-          }
-          const buildings = findBuildings(data) || [];
-          console.log(`Found ${buildings.length} buildings`);
-          for (const b of buildings) {
-            const code = String(b.code || b.buildingCode);
-            const safe = encodeURIComponent(code);
-            get(`${base}/api/v1/projects/rawasin/buildings/${safe}`, `${root}/buildings/${code}.json`);
-            get(`${base}/api/v1/projects/rawasin/buildings/${safe}/units?limit=200`, `${root}/buildings/${code}/units.json`);
-          }
-          NODE
-          echo '--- API files ---'
-          find .capture/api -type f -printf '%p %s bytes\n' | sort
+          export UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
+          mkdir -p .capture/site
+          awk -F '\t' '$2==200 && $4 !~ /text\/html/ && $3>0 && $1 !~ /-8192\.webp$/ {print $1}' \
+            .capture/asset-candidates.tsv > .capture/download-list.txt
+          echo "Downloading $(wc -l < .capture/download-list.txt) assets"
+          cat .capture/download-list.txt | xargs -P 8 -I{} bash -c '
+            p="$1"
+            out=".capture/site${p}"
+            mkdir -p "$(dirname "$out")"
+            if [ ! -s "$out" ]; then
+              curl -fL -sS -H "Accept-Encoding: identity" -A "$UA" \
+                "https://dama-developments.com${p}" -o "$out"
+            fi
+          ' _ {}
+          echo '--- downloaded size ---'
+          du -sh .capture/site
+          find .capture/site -type f | wc -l
 
-      - name: Build candidate asset list
+      - name: Assemble static site
         run: |
           set -euo pipefail
-          node <<'NODE'
-          const fs = require('fs');
-          const path = require('path');
-          const candidates = new Set();
-          const bases = new Set();
-          const add = (p) => {
-            if (!p || typeof p !== 'string') return;
-            p = p.trim().split('#')[0].split('?')[0];
-            if (p.startsWith('https://dama-developments.com')) p = p.slice('https://dama-developments.com'.length);
-            if (!p.startsWith('/')) return;
-            if (/^\/(?:media|assets|fonts|images|videos|models|data)\//.test(p) || /^\/(?:favicon|apple-touch-icon|site\.webmanifest|robots\.txt|sitemap\.xml)/.test(p)) candidates.add(p);
-          };
-          // Static asset paths already extracted from HTML/CSS/JS.
-          for (const line of fs.readFileSync('.capture/asset-paths.txt', 'utf8').split('\n')) add(line);
-          // Path-like strings in every captured API response.
-          const walk = (v) => {
-            if (typeof v === 'string') {
-              if (v.startsWith('/media/') || v.startsWith('/assets/') || v.startsWith('/images/') || v.startsWith('/fonts/') || v.startsWith('https://dama-developments.com/')) {
-                add(v);
-                bases.add(v.replace(/^https:\/\/dama-developments\.com/, '').split('#')[0].split('?')[0]);
-              }
-            } else if (Array.isArray(v)) v.forEach(walk);
-            else if (v && typeof v === 'object') Object.values(v).forEach(walk);
-          };
-          const apiFiles = [];
-          const scan = (dir) => {
-            for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-              const p = path.join(dir, e.name);
-              if (e.isDirectory()) scan(p);
-              else if (e.name.endsWith('.json')) apiFiles.push(p);
-            }
-          };
-          scan('.capture/api');
-          for (const f of apiFiles) walk(JSON.parse(fs.readFileSync(f, 'utf8')));
-          // Known responsive variants used by the Vue components.
-          const sizes = [800, 1280, 1600, 1920, 2560, 3200, 3840, 4096, 6400, 8192];
-          for (const b of [...bases, ...candidates]) {
-            if (/\.(?:webp|png|jpe?g|avif|svg|gif|woff2?|otf|ttf|mp4|webm)$/i.test(b)) continue;
-            for (const s of sizes) candidates.add(`${b}-${s}.webp`);
-            candidates.add(`${b}.webp`);
-          }
-          const sorted = [...candidates].filter(p => !p.includes('${') && !p.includes('..')).sort();
-          fs.writeFileSync('.capture/candidate-assets.txt', sorted.join('\n') + '\n');
-          console.log(`API files: ${apiFiles.length}; candidate assets: ${sorted.length}`);
-          console.log(sorted.slice(0, 80).join('\n'));
-          NODE
-
-      - name: Probe candidate assets
-        run: |
-          set -euo pipefail
-          node <<'NODE'
-          const fs = require('fs');
-          const https = require('https');
-          const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
-          const paths = fs.readFileSync('.capture/candidate-assets.txt', 'utf8').split('\n').filter(Boolean);
-          const results = [];
-          let index = 0;
-          const workers = Array.from({ length: 12 }, () => (async () => {
-            while (true) {
-              const i = index++;
-              if (i >= paths.length) break;
-              const p = paths[i];
-              const url = 'https://dama-developments.com' + p;
-              const row = await new Promise((resolve) => {
-                const req = https.request(url, {
-                  method: 'HEAD',
-                  headers: { 'User-Agent': UA, 'Accept-Encoding': 'identity', 'Origin': 'https://dama-developments.com' },
-                  timeout: 20000,
-                }, (res) => {
-                  res.resume();
-                  resolve({ p, code: res.statusCode || 0, size: Number(res.headers['content-length'] || 0), type: String(res.headers['content-type'] || '') });
-                });
-                req.on('timeout', () => req.destroy());
-                req.on('error', () => resolve({ p, code: 0, size: 0, type: '' }));
-                req.end();
-              });
-              results.push(row);
-            }
-          })());
-          (async () => {
-            await Promise.all(workers);
-            results.sort((a, b) => a.p.localeCompare(b.p));
-            fs.writeFileSync('.capture/asset-candidates.tsv', results.map(r => `${r.p}\t${r.code}\t${r.size}\t${r.type}`).join('\n') + '\n');
-            const valid = results.filter(r => r.code === 200 && !/text\/html/i.test(r.type) && r.size > 0);
-            const total = valid.reduce((s, r) => s + r.size, 0);
-            console.log(`Probed ${results.length} candidates; ${valid.length} valid assets; ${total} bytes total`);
-            console.log('--- largest valid assets ---');
-            valid.sort((a, b) => b.size - a.size).slice(0, 40).forEach(r => console.log(`${r.size}\t${r.p}\t${r.type}`));
-          })().catch(e => { console.error(e); process.exit(1); });
-          NODE
+          site=.capture/site
+          mkdir -p "$site/master-plan" "$site/api"
+          cp .capture/home.html "$site/index.html"
+          cp .capture/home.html "$site/master-plan/index.html"
+          cp -r .capture/api/v1 "$site/api/"
+          cp .capture/asset-candidates.tsv "$site/capture-manifest.tsv"
+          awk -F '\t' '$2==200 && $4 !~ /text\/html/ && $3>0 && $1 ~ /-8192\.webp$/ {print "https://dama-developments.com" $1}' \
+            .capture/asset-candidates.tsv > "$site/hires-assets.txt"
+          echo '--- site tree summary ---'
+          find "$site" -maxdepth 2 -type d | sort
+          echo '--- largest files ---'
+          find "$site" -type f -printf '%s %p\n' | sort -nr | head -20
+          echo '--- total site size ---'
+          du -sh "$site"
 
       - name: Commit snapshot
         run: |
           set -euo pipefail
           git config user.name 'Arena Capture Bot'
           git config user.email 'arena-capture@users.noreply.github.com'
-          git add .capture
+          git add .capture/site
           if git diff --cached --quiet; then
             echo 'No capture changes'
           else
-            git commit -m 'Capture site API data and enumerate media assets'
+            git commit -m 'Assemble complete static site snapshot'
             git push origin "HEAD:${{ github.ref_name }}"
           fi
