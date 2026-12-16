@@ -17,124 +17,141 @@ jobs:
         with:
           ref: ${{ github.ref }}
 
-      - name: Fetch public page source and bundles
+      - name: Capture public API responses
         run: |
           set -euo pipefail
-          mkdir -p .capture/assets
-          UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
-          fetch() {
-            local url="$1" out="$2"
-            mkdir -p "$(dirname "$out")"
-            curl -fL -sS -H 'Accept-Encoding: identity' -A "$UA" "$url" -o "$out"
-          }
-          fetch https://dama-developments.com/ .capture/home.html
-          fetch https://dama-developments.com/master-plan .capture/master-plan.html
-          fetch https://dama-developments.com/assets/index-6HupiUqU.js .capture/assets/index-6HupiUqU.js
-          fetch https://dama-developments.com/assets/index-07isistZ.css .capture/assets/index-07isistZ.css
-          fetch https://dama-developments.com/favicon-64.png .capture/favicon-64.png
-          fetch https://dama-developments.com/apple-touch-icon.png .capture/apple-touch-icon.png
-          curl -L -sS --compressed -H 'X-Respond-With: html' -H 'X-No-Cache: true' \
-            'https://r.jina.ai/https://dama-developments.com/' -o .capture/home.rendered.html
-          curl -L -sS --compressed -H 'X-Respond-With: html' -H 'X-No-Cache: true' \
-            'https://r.jina.ai/https://dama-developments.com/master-plan' -o .capture/master-plan.rendered.html
-
           node <<'NODE'
           const fs = require('fs');
           const path = require('path');
           const { execFileSync } = require('child_process');
           const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
-          const root = '.capture';
-          const chunkRe = /(?:assets\/)?[A-Za-z0-9_.-]+\.(?:js|css)/g;
-          const fetch = (p) => {
-            const out = path.join(root, p.startsWith('/') ? p.slice(1) : p);
-            if (fs.existsSync(out)) return true;
+          const base = 'https://dama-developments.com';
+          const root = '.capture/api/v1/projects/rawasin';
+          fs.mkdirSync(root + '/buildings', { recursive: true });
+          const get = (url, out) => {
             fs.mkdirSync(path.dirname(out), { recursive: true });
-            const url = 'https://dama-developments.com/' + p.replace(/^\//, '');
-            try {
-              execFileSync('curl', ['-fL', '-sS', '-H', 'Accept-Encoding: identity', '-A', UA, url, '-o', out], { stdio: 'pipe' });
-              return true;
-            } catch (e) {
-              try { fs.unlinkSync(out); } catch {}
-              console.error('FAILED', p, e.message);
-              return false;
-            }
+            execFileSync('curl', ['-fL', '-sS', '-H', 'Accept-Encoding: identity', '-H', 'Origin: https://dama-developments.com', '-A', UA, url, '-o', out], { stdio: 'pipe' });
+            console.log(out, fs.statSync(out).size, 'bytes');
           };
-          let known = new Set();
-          for (let round = 0; round < 8; round++) {
-            const files = fs.readdirSync(path.join(root, 'assets')).filter(f => /\.(js|css)$/.test(f)).map(f => 'assets/' + f);
-            let before = known.size;
-            for (const f of files) {
-              const text = fs.readFileSync(path.join(root, f), 'utf8');
-              for (const m of text.matchAll(chunkRe)) {
-                let p = m[0];
-                if (!/^[A-Za-z0-9_.-]+\.(js|css)$/.test(p) && !p.startsWith('assets/')) continue;
-                if (!p.startsWith('assets/')) p = 'assets/' + p;
-                known.add(p);
-              }
+          get(`${base}/api/v1/projects/rawasin`, `${root}.json`);
+          get(`${base}/api/v1/projects/rawasin/masterplan`, `${root}/masterplan.json`);
+          get(`${base}/api/v1/projects/rawasin/buildings`, `${root}/buildings.json`);
+          const data = JSON.parse(fs.readFileSync(`${root}/buildings.json`, 'utf8'));
+          function findBuildings(v) {
+            if (Array.isArray(v)) {
+              const arr = v.filter(x => x && typeof x === 'object' && (x.code || x.buildingCode));
+              if (arr.length) return arr;
+              for (const x of v) { const r = findBuildings(x); if (r) return r; }
+            } else if (v && typeof v === 'object') {
+              for (const x of Object.values(v)) { const r = findBuildings(x); if (r) return r; }
             }
-            let added = 0;
-            for (const p of [...known]) if (!fs.existsSync(path.join(root, p))) if (fetch(p)) added++;
-            console.log(`round ${round}: ${known.size} known chunks, ${added} fetched`);
-            if (known.size === before && added === 0) break;
+            return null;
           }
-          fs.writeFileSync(path.join(root, 'chunks.txt'), [...known].sort().join('\n') + '\n');
-
-          // Extract string literals from every downloaded JS/CSS file and collect path-like values.
-          const assetPaths = new Set();
-          const apiStrings = new Set();
-          const literalRe = /(["'`])((?:\\.|(?!\1)[^\\])*?)\1/g;
-          const extRe = /(?:\/?[\w./@-]+\/)?[\w.@-]+\.(?:png|jpe?g|webp|avif|svg|gif|woff2?|otf|ttf|eot|mp4|webm|mov|json|js|css|txt|xml|webmanifest)(?:[?#][^\s"'`)}]*)?/gi;
-          const files = ['.capture/home.html', '.capture/assets/index-6HupiUqU.js', '.capture/assets/index-07isistZ.css', ...[...known].map(p => '.capture/' + p)];
-          for (const f of files) {
-            if (!fs.existsSync(f)) continue;
-            const text = fs.readFileSync(f, 'utf8');
-            for (const m of text.matchAll(literalRe)) {
-              const s = m[2];
-              if (s.includes('/api/') || s.startsWith('api/')) apiStrings.add(s);
-              for (const a of s.matchAll(extRe)) {
-                let p = a[0];
-                if (p.includes('${') || p.includes('${') || /[<>(){}]/.test(p)) continue;
-                p = p.split('#')[0].split('?')[0];
-                if (p.startsWith('http')) continue;
-                if (!p.startsWith('/')) p = '/' + p.replace(/^\.?\//, '');
-                if (/^\/(?:media|assets|fonts|images|videos|models|data)\//.test(p) || /^\/(?:favicon|apple-touch-icon|site\.webmanifest|robots\.txt|sitemap\.xml)/.test(p)) assetPaths.add(p);
-              }
-            }
-            // CSS url(...) values.
-            for (const m of text.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)) {
-              let p = m[1].split('#')[0].split('?')[0];
-              if (!p.startsWith('/') || p.startsWith('//')) continue;
-              if (/^\/(?:media|assets|fonts|images|videos|models|data)\//.test(p) || /^\/(?:favicon|apple-touch-icon|site\.webmanifest|robots\.txt|sitemap\.xml)/.test(p)) assetPaths.add(p);
-            }
+          const buildings = findBuildings(data) || [];
+          console.log(`Found ${buildings.length} buildings`);
+          for (const b of buildings) {
+            const code = String(b.code || b.buildingCode);
+            const safe = encodeURIComponent(code);
+            get(`${base}/api/v1/projects/rawasin/buildings/${safe}`, `${root}/buildings/${code}.json`);
+            get(`${base}/api/v1/projects/rawasin/buildings/${safe}/units?limit=200`, `${root}/buildings/${code}/units.json`);
           }
-          const sorted = [...assetPaths].sort();
-          fs.writeFileSync(path.join(root, 'asset-paths.txt'), sorted.join('\n') + '\n');
-          fs.writeFileSync(path.join(root, 'api-strings.txt'), [...apiStrings].sort().join('\n') + '\n');
-          console.log(`Asset paths: ${sorted.length}; API strings: ${apiStrings.size}; chunks: ${known.size}`);
-          console.log(sorted.slice(0, 300).join('\n'));
           NODE
+          echo '--- API files ---'
+          find .capture/api -type f -printf '%p %s bytes\n' | sort
 
-          echo '--- captured files ---'
-          find .capture -type f -printf '%p %s bytes\n' | sort
-          echo '--- API strings ---'
-          cat .capture/api-strings.txt
-
-      - name: Probe asset sizes
+      - name: Build candidate asset list
         run: |
           set -euo pipefail
-          UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
-          : > .capture/asset-sizes.tsv
-          while IFS= read -r p; do
-            [ -z "$p" ] && continue
-            headers=$(curl -sSI -H 'Accept-Encoding: identity' -A "$UA" "https://dama-developments.com$p" | tr -d '\r')
-            size=$(printf '%s\n' "$headers" | awk 'tolower($1)=="content-length:" {v=$2} END {print v+0}')
-            type=$(printf '%s\n' "$headers" | awk 'tolower($1)=="content-type:" {v=$2} END {print v}')
-            printf '%s\t%s\t%s\n' "$p" "$size" "$type" >> .capture/asset-sizes.tsv
-          done < .capture/asset-paths.txt
-          echo '--- total bytes ---'
-          awk -F '\t' '{s+=$2} END {print s, "bytes", NR, "files"}' .capture/asset-sizes.tsv
-          echo '--- largest assets ---'
-          sort -t $'\t' -k2,2nr .capture/asset-sizes.tsv | head -40
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const candidates = new Set();
+          const bases = new Set();
+          const add = (p) => {
+            if (!p || typeof p !== 'string') return;
+            p = p.trim().split('#')[0].split('?')[0];
+            if (p.startsWith('https://dama-developments.com')) p = p.slice('https://dama-developments.com'.length);
+            if (!p.startsWith('/')) return;
+            if (/^\/(?:media|assets|fonts|images|videos|models|data)\//.test(p) || /^\/(?:favicon|apple-touch-icon|site\.webmanifest|robots\.txt|sitemap\.xml)/.test(p)) candidates.add(p);
+          };
+          // Static asset paths already extracted from HTML/CSS/JS.
+          for (const line of fs.readFileSync('.capture/asset-paths.txt', 'utf8').split('\n')) add(line);
+          // Path-like strings in every captured API response.
+          const walk = (v) => {
+            if (typeof v === 'string') {
+              if (v.startsWith('/media/') || v.startsWith('/assets/') || v.startsWith('/images/') || v.startsWith('/fonts/') || v.startsWith('https://dama-developments.com/')) {
+                add(v);
+                bases.add(v.replace(/^https:\/\/dama-developments\.com/, '').split('#')[0].split('?')[0]);
+              }
+            } else if (Array.isArray(v)) v.forEach(walk);
+            else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+          };
+          const apiFiles = [];
+          const scan = (dir) => {
+            for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+              const p = path.join(dir, e.name);
+              if (e.isDirectory()) scan(p);
+              else if (e.name.endsWith('.json')) apiFiles.push(p);
+            }
+          };
+          scan('.capture/api');
+          for (const f of apiFiles) walk(JSON.parse(fs.readFileSync(f, 'utf8')));
+          // Known responsive variants used by the Vue components.
+          const sizes = [800, 1280, 1600, 1920, 2560, 3200, 3840, 4096, 6400, 8192];
+          for (const b of [...bases, ...candidates]) {
+            if (/\.(?:webp|png|jpe?g|avif|svg|gif|woff2?|otf|ttf|mp4|webm)$/i.test(b)) continue;
+            for (const s of sizes) candidates.add(`${b}-${s}.webp`);
+            candidates.add(`${b}.webp`);
+          }
+          const sorted = [...candidates].filter(p => !p.includes('${') && !p.includes('..')).sort();
+          fs.writeFileSync('.capture/candidate-assets.txt', sorted.join('\n') + '\n');
+          console.log(`API files: ${apiFiles.length}; candidate assets: ${sorted.length}`);
+          console.log(sorted.slice(0, 80).join('\n'));
+          NODE
+
+      - name: Probe candidate assets
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('fs');
+          const https = require('https');
+          const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+          const paths = fs.readFileSync('.capture/candidate-assets.txt', 'utf8').split('\n').filter(Boolean);
+          const results = [];
+          let index = 0;
+          const workers = Array.from({ length: 12 }, () => (async () => {
+            while (true) {
+              const i = index++;
+              if (i >= paths.length) break;
+              const p = paths[i];
+              const url = 'https://dama-developments.com' + p;
+              const row = await new Promise((resolve) => {
+                const req = https.request(url, {
+                  method: 'HEAD',
+                  headers: { 'User-Agent': UA, 'Accept-Encoding': 'identity', 'Origin': 'https://dama-developments.com' },
+                  timeout: 20000,
+                }, (res) => {
+                  res.resume();
+                  resolve({ p, code: res.statusCode || 0, size: Number(res.headers['content-length'] || 0), type: String(res.headers['content-type'] || '') });
+                });
+                req.on('timeout', () => req.destroy());
+                req.on('error', () => resolve({ p, code: 0, size: 0, type: '' }));
+                req.end();
+              });
+              results.push(row);
+            }
+          })());
+          (async () => {
+            await Promise.all(workers);
+            results.sort((a, b) => a.p.localeCompare(b.p));
+            fs.writeFileSync('.capture/asset-candidates.tsv', results.map(r => `${r.p}\t${r.code}\t${r.size}\t${r.type}`).join('\n') + '\n');
+            const valid = results.filter(r => r.code === 200 && !/text\/html/i.test(r.type) && r.size > 0);
+            const total = valid.reduce((s, r) => s + r.size, 0);
+            console.log(`Probed ${results.length} candidates; ${valid.length} valid assets; ${total} bytes total`);
+            console.log('--- largest valid assets ---');
+            valid.sort((a, b) => b.size - a.size).slice(0, 40).forEach(r => console.log(`${r.size}\t${r.p}\t${r.type}`));
+          })().catch(e => { console.error(e); process.exit(1); });
+          NODE
 
       - name: Commit snapshot
         run: |
@@ -145,6 +162,6 @@ jobs:
           if git diff --cached --quiet; then
             echo 'No capture changes'
           else
-            git commit -m 'Capture site bundles, chunks, and asset manifest'
+            git commit -m 'Capture site API data and enumerate media assets'
             git push origin "HEAD:${{ github.ref_name }}"
           fi
