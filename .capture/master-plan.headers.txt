@@ -1,0 +1,28 @@
+HTTP/2 200 
+date: Wed, 16 Dec 2026 01:45:38 GMT
+content-type: text/html; charset=UTF-8
+report-to: {"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=wRScIWTPhwXkkEbl32FgsddFHmc5nIjMS9SxU%2FphcGizEaenaYVm8%2FMfmbv4leQc7FCmhKGwrAmtCmoSteX1aXBtZQCaCPQ52JVDv50PIUVAT1XojLgaVyEOekmqEl4ChZfTi9bB7U8%3D"}]}
+access-control-allow-credentials: true
+access-control-expose-headers: Content-Disposition,X-Export-Rows,X-Export-Truncated
+alt-svc: h3=":443"; ma=86400
+cache-control: no-cache
+content-security-policy: default-src 'self';base-uri 'self';font-src 'self' data:;form-action 'self';frame-ancestors 'self';img-src 'self' data: blob:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' 'unsafe-inline';upgrade-insecure-requests;media-src 'self' blob:;connect-src 'self';worker-src 'self' blob:
+cross-origin-opener-policy: same-origin
+cross-origin-resource-policy: same-origin
+nel: {"report_to":"cf-nel","success_fraction":0.0,"max_age":604800}
+last-modified: Tue, 15 Dec 2026 14:01:12 GMT
+origin-agent-cluster: ?1
+referrer-policy: no-referrer
+strict-transport-security: max-age=31536000; includeSubDomains
+vary: Origin
+x-content-type-options: nosniff
+x-dns-prefetch-control: off
+x-download-options: noopen
+x-frame-options: SAMEORIGIN
+x-permitted-cross-domain-policies: none
+x-xss-protection: 0
+cf-cache-status: DYNAMIC
+content-encoding: zstd
+server: cloudflare
+cf-ray: a6aa027eba2a5756-MSP
+
