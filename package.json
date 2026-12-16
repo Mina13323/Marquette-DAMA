@@ -1,0 +1,16 @@
+{
+  "name": "marquette-dama-rawasin-master-plan",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local, runnable snapshot of the public Rawasin master plan website at dama-developments.com",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs",
+    "verify": "node scripts/verify.mjs",
+    "fetch:hires": "node scripts/download-hires.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

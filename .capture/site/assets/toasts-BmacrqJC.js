@@ -1,1 +1,0 @@
-import{r as i}from"./index-6HupiUqU.js";const e=i([]);let c=1;function m(t,o="ok",r=o==="error"?6e3:3500){const s=c++;e.push({id:s,text:t,kind:o}),setTimeout(()=>{const n=e.findIndex(a=>a.id===s);n>=0&&e.splice(n,1)},r)}function u(t){return t instanceof Error?t.message:"Something went wrong. Please try again."}export{m as a,u as e,e as t};
