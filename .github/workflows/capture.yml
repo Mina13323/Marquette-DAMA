@@ -66,7 +66,8 @@ jobs:
             for (const f of files) {
               const text = fs.readFileSync(path.join(root, f), 'utf8');
               for (const m of text.matchAll(chunkRe)) {
-                let p = m[1];
+                let p = m[0];
+                if (!/^[A-Za-z0-9_.-]+\.(js|css)$/.test(p) && !p.startsWith('assets/')) continue;
                 if (!p.startsWith('assets/')) p = 'assets/' + p;
                 known.add(p);
               }
