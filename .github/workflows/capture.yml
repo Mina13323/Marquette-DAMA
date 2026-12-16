@@ -1,0 +1,51 @@
+name: Capture site source
+
+on:
+  push:
+    paths:
+      - .github/workflows/capture.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Fetch public page source and rendered DOM
+        run: |
+          set -euo pipefail
+          mkdir -p .capture
+          UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
+          curl -L -sS --compressed -A "$UA" -D .capture/home.headers.txt -o .capture/home.html https://dama-developments.com/
+          curl -L -sS --compressed -A "$UA" -D .capture/master-plan.headers.txt -o .capture/master-plan.html https://dama-developments.com/master-plan
+          curl -L -sS --compressed -H 'X-Respond-With: html' -H 'X-No-Cache: true' \
+            'https://r.jina.ai/https://dama-developments.com/' -o .capture/home.rendered.html
+          curl -L -sS --compressed -H 'X-Respond-With: html' -H 'X-No-Cache: true' \
+            'https://r.jina.ai/https://dama-developments.com/master-plan' -o .capture/master-plan.rendered.html
+          echo '--- captured files ---'
+          ls -lah .capture
+          echo '--- byte counts ---'
+          wc -c .capture/*
+          echo '--- home response headers ---'
+          cat .capture/home.headers.txt
+          echo '--- home HTML head ---'
+          head -c 4000 .capture/home.html
+
+      - name: Commit snapshot
+        run: |
+          set -euo pipefail
+          git config user.name 'Arena Capture Bot'
+          git config user.email 'arena-capture@users.noreply.github.com'
+          git add .capture
+          if git diff --cached --quiet; then
+            echo 'No capture changes'
+          else
+            git commit -m 'Capture public site HTML snapshot'
+            git push origin "HEAD:${{ github.ref_name }}"
+          fi
