@@ -20,22 +20,58 @@ jobs:
       - name: Fetch public page source and rendered DOM
         run: |
           set -euo pipefail
-          mkdir -p .capture
+          mkdir -p .capture/assets
           UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
-          curl -L -sS --compressed -A "$UA" -D .capture/home.headers.txt -o .capture/home.html https://dama-developments.com/
-          curl -L -sS --compressed -A "$UA" -D .capture/master-plan.headers.txt -o .capture/master-plan.html https://dama-developments.com/master-plan
+          fetch() {
+            local url="$1" out="$2"
+            curl -L -sS -H 'Accept-Encoding: identity' -A "$UA" "$url" -o "$out"
+          }
+          fetch https://dama-developments.com/ .capture/home.html
+          fetch https://dama-developments.com/master-plan .capture/master-plan.html
+          fetch https://dama-developments.com/assets/index-6HupiUqU.js .capture/assets/index-6HupiUqU.js
+          fetch https://dama-developments.com/assets/index-07isistZ.css .capture/assets/index-07isistZ.css
+          fetch https://dama-developments.com/favicon-64.png .capture/favicon-64.png
+          fetch https://dama-developments.com/apple-touch-icon.png .capture/apple-touch-icon.png
           curl -L -sS --compressed -H 'X-Respond-With: html' -H 'X-No-Cache: true' \
             'https://r.jina.ai/https://dama-developments.com/' -o .capture/home.rendered.html
           curl -L -sS --compressed -H 'X-Respond-With: html' -H 'X-No-Cache: true' \
             'https://r.jina.ai/https://dama-developments.com/master-plan' -o .capture/master-plan.rendered.html
           echo '--- captured files ---'
-          ls -lah .capture
-          echo '--- byte counts ---'
-          wc -c .capture/*
-          echo '--- home response headers ---'
-          cat .capture/home.headers.txt
-          echo '--- home HTML head ---'
-          head -c 4000 .capture/home.html
+          find .capture -maxdepth 2 -type f -printf '%p %s bytes\n' | sort
+          echo '--- JS head ---'
+          head -c 1000 .capture/assets/index-6HupiUqU.js
+          echo
+          echo '--- CSS head ---'
+          head -c 1000 .capture/assets/index-07isistZ.css
+
+      - name: Extract referenced asset paths
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('fs');
+          const files = ['.capture/assets/index-6HupiUqU.js', '.capture/assets/index-07isistZ.css', '.capture/home.html'];
+          const text = files.map(f => fs.readFileSync(f, 'utf8')).join('\n');
+          const paths = new Set();
+          const add = (p) => {
+            if (!p || /[${}<>\\^`|?*]/.test(p)) return;
+            p = p.replace(/[),;]+$/, '');
+            if (/^\/(?:media|assets|fonts|images|videos|models|data)\//.test(p) || /^\/(?:favicon|apple-touch-icon|site\.webmanifest|robots\.txt|sitemap\.xml)/.test(p)) paths.add(p);
+          };
+          for (const m of text.matchAll(/(?:["'`]|\()([^"'`()\s]*(?:\/media\/|\/assets\/|\/fonts\/|\/images\/|\/videos\/|\/models\/|\/data\/)[^"'`()\s]*|[^"'`()\s]*(?:favicon|apple-touch-icon|site\.webmanifest|robots\.txt|sitemap\.xml)[^"'`()\s]*)/g)) {
+            let p = m[1];
+            if (!p.startsWith('/')) {
+              const i = p.indexOf('/');
+              if (i < 0) continue;
+              p = p.slice(i);
+            }
+            add(p.split('#')[0].split('?')[0]);
+          }
+          for (const m of text.matchAll(/(?:src|href)\s*=\s*["'`]([^"'`]+)["'`]/g)) add(m[1].split('#')[0].split('?')[0]);
+          const sorted = [...paths].sort();
+          fs.writeFileSync('.capture/asset-paths.txt', sorted.join('\n') + '\n');
+          console.log(`Found ${sorted.length} referenced paths`);
+          console.log(sorted.slice(0, 200).join('\n'));
+          NODE
 
       - name: Commit snapshot
         run: |
@@ -46,6 +82,6 @@ jobs:
           if git diff --cached --quiet; then
             echo 'No capture changes'
           else
-            git commit -m 'Capture public site HTML snapshot'
+            git commit -m 'Capture public site HTML, bundles, and asset paths'
             git push origin "HEAD:${{ github.ref_name }}"
           fi
